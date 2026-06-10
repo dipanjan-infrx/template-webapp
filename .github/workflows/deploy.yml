@@ -1,0 +1,73 @@
+# Deploy the app to Azure App Service (Linux, Python).
+#   • dev  : deploys automatically on every push to main.
+#   • prod : promotes the same code, GATED behind a manual approval
+#            (GitHub Environment 'prod' has you as a required reviewer).
+#
+# Auth is OIDC — no secrets. Values come from repo *variables* set by the portal.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-dev:
+    runs-on: ubuntu-latest
+    environment: dev            # auto-deploys
+    # Skip cleanly until the platform has wired the repo (the initial template
+    # commit triggers this workflow before variables exist — don't fail red).
+    if: ${{ vars.AZURE_CLIENT_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Set environment name (dev)
+        run: |
+          az webapp config appsettings set \
+            --name "${{ vars.WEBAPP_NAME }}" \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --settings ENVIRONMENT=dev
+
+      - name: Deploy to App Service (dev)
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.WEBAPP_NAME }}
+          package: .
+
+  deploy-prod:
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    environment: prod           # GATED: required reviewer must approve
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Set environment name (prod)
+        run: |
+          az webapp config appsettings set \
+            --name "${{ vars.WEBAPP_NAME }}" \
+            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            --settings ENVIRONMENT=prod
+
+      - name: Deploy to App Service (prod)
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.WEBAPP_NAME }}
+          package: .
